@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Personal Listening Style Survey</title>
+  <style>
+    :root{
+      --brand: #0b5dd7;
+      --muted: #666;
+      --card-bg: #fafafa;
+      --radius: 10px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    body{ margin:20px; background:#f5f7fb; color:#111; }
+    .container{ max-width:980px; margin:0 auto; }
+    header{ display:flex; align-items:center; gap:16px; margin-bottom:18px;}
+    h1{ margin:0; font-size:1.5rem; }
+    p.lead{ margin:0; color:var(--muted); }
+    .card{ background:var(--card-bg); padding:18px; border-radius:var(--radius); box-shadow:0 6px 18px rgba(20,30,60,0.06); margin-bottom:16px; }
+    .question{ display:flex; align-items:center; gap:14px; margin:10px 0; }
+    .qnum{ width:34px; text-align:center; font-weight:600; color:var(--brand); }
+    .qlabel{ flex:1; font-size:0.96rem; }
+    .slider-wrap{ width:220px; display:flex; align-items:center; gap:8px; }
+    input[type="range"]{ width:160px; }
+    .value-bubble{ width:34px; text-align:center; font-weight:600; color:var(--muted); }
+    .controls{ display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+    button{ background:var(--brand); color:white; border:0; padding:10px 12px; border-radius:8px; cursor:pointer; font-weight:600; }
+    button.secondary{ background:#ddd; color:#111; }
+    #results{ display:none; }
+    .grid{ display:grid; grid-template-columns:1fr 420px; gap:14px; align-items:start; }
+    @media (max-width:920px){ .grid{ grid-template-columns:1fr; } .slider-wrap{ width:100%; } }
+    .interpret{ white-space:pre-wrap; background:#fff; padding:12px; border-radius:8px; border:1px solid #eef2ff; }
+    footer{ margin-top:18px; color:var(--muted); font-size:0.9rem;}
+    .download-row{ display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  </style>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Personal Listening Style Profile</h1>
+      </div>
+    </header>
+
+    <div class="card">
+      <form id="surveyForm">
+        <div style="font-weight:700; margin-bottom:8px;">Instructions</div>
+        <div style="color:var(--muted); margin-bottom:12px;">
+          Think about your general ways of listening (not one specific situation). Move each slider to show how much you agree with the statement (1 = strongly disagree, 7 = strongly agree).
+        </div>
+
+        <!-- Questions -->
+        <div id="questions">
+          <!-- Questions will be injected by JS -->
+        </div>
+
+        <div class="controls">
+          <button type="button" id="showResults">Show Results</button>
+          <button type="button" id="resetBtn" class="secondary">Reset</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="results" class="grid">
+      <div class="card">
+        <h3 style="margin-top:0">Scores & Interpretation</h3>
+        <div id="scoreList" style="margin-bottom:10px;"></div>
+        <div class="interpret" id="interpretation"></div>
+
+        <div class="download-row">
+          <button id="downloadCSV" class="secondary">Download CSV</button>
+          <button id="downloadImage" class="secondary">Download Chart PNG</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <canvas id="radarChart" width="420" height="420" aria-label="Radar chart of listening style scores"></canvas>
+      </div>
+    </div>
+
+    <footer>
+      <div>This survey is from Bodie, G. D., Worthington, D. L., & Gearhart, C. G. (2013). The Revised Listening Styles Profile (LSP-R): Development and validation. Communication Quarterly, 61, 72-90.</div>
+    </footer>
+  </div>
+
+<script>
+/* --- Survey items as in the uploaded worksheet --- */
+const items = [
+  "When listening to others, I focus on any inconsistencies and/or errors in what’s being said.",
+  "When listening to others, I am mainly concerned with how they are feeling.",
+  "I tend to withhold judgment about another’s ideas until I have heard everything they have to say.",
+  "I get frustrated when people get off topic during a conversation.",
+  "I often catch errors in other speakers’ logic.",
+  "When listening to others, I consider all sides of the issue before responding.",
+  "I enjoy listening to others because it allows me to connect with them.",
+  "I fully listen to what a person has to say before forming any opinions.",
+  "I prefer speakers who quickly get to the point.",
+  "When listening to others, I notice contradictions in what they say.",
+  "When listening to others, I focus on understanding the feelings behind words.",
+  "I find it difficult to listen to people who take too long to get their ideas across."
+];
+
+/* mapping of styles to item indices (0-based) */
+const styleMap = {
+  "Relational": [1, 6, 10],      // items 2,7,11
+  "Analytical": [2, 5, 7],      // 3,6,8
+  "Task-Oriented": [3, 8, 11],  // 4,9,12
+  "Critical": [0, 4, 9]         // 1,5,10
+};
+
+/* inject questions into DOM */
+const qContainer = document.getElementById('questions');
+items.forEach((text, idx) => {
+  const q = document.createElement('div');
+  q.className = 'question';
+  q.innerHTML = `
+    <div class="qnum">${idx+1}</div>
+    <div class="qlabel">${text}</div>
+    <div class="slider-wrap">
+      <input type="range" min="1" max="7" step="1" value="4" id="q${idx}" aria-label="Question ${idx+1}">
+      <div class="value-bubble" id="v${idx}">4</div>
+    </div>
+  `;
+  qContainer.appendChild(q);
+  const r = q.querySelector('input[type=range]');
+  const v = q.querySelector('.value-bubble');
+  r.addEventListener('input', ()=> v.textContent = r.value);
+});
+
+/* Chart placeholder */
+let radarChart = null;
+const ctx = document.getElementById('radarChart').getContext('2d');
+
+function computeScores() {
+  // read form values
+  const values = items.map((_,i) => {
+    const el = document.getElementById('q'+i);
+    return Number(el.value);
+  });
+
+  // compute style sums
+  const scores = {};
+  for (const [style, indices] of Object.entries(styleMap)) {
+    scores[style] = indices.reduce((s,i)=> s + values[i], 0);
+  }
+  return {scores, values};
+}
+
+function showResults() {
+  const {scores, values} = computeScores();
+
+  // populate score list
+  const scoreList = document.getElementById('scoreList');
+  scoreList.innerHTML = '';
+  for (const [style, val] of Object.entries(scores)) {
+    const div = document.createElement('div');
+    div.style.marginBottom = '6px';
+    div.innerHTML = `<strong>${style}:</strong> ${val} <span style="color:var(--muted)"> (range 3–21)</span>`;
+    scoreList.appendChild(div);
+  }
+
+  // draw radar chart (convert to array in consistent order)
+  const labels = Object.keys(scores);
+  const data = labels.map(l => scores[l]);
+
+  if (radarChart) radarChart.destroy();
+  radarChart = new Chart(ctx, {
+    type: 'radar',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Listening Style Scores',
+        data,
+        fill: true,
+        tension: 0.4,
+        borderWidth: 2,
+        pointRadius: 4,
+        // Chart.js default color palette will be used
+      }]
+    },
+    options: {
+      scales: {
+        r: {
+          suggestedMin: 0,
+          suggestedMax: 21,
+          ticks: { stepSize: 3 }
+        }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.formattedValue}` } }
+      },
+      responsive: true,
+      maintainAspectRatio: false
+    }
+  });
+
+  // interpretation (short)
+  const interp = interpret(scores);
+  document.getElementById('interpretation').textContent = interp;
+
+  // reveal results panel
+  document.getElementById('results').style.display = 'grid';
+}
+
+function interpret(scores) {
+  // determine top score(s)
+  const entries = Object.entries(scores);
+  entries.sort((a,b) => b[1] - a[1]);
+  const topVal = entries[0][1];
+  const topStyles = entries.filter(e => e[1] === topVal).map(e => e[0]);
+
+  let text = '';
+  if (topStyles.length === 1) {
+    text += `Your dominant listening style appears to be: ${topStyles[0]} (score ${topVal}).\n\n`;
+  } else {
+    text += `You have close or tied top scores: ${topStyles.join(', ')} (each with score ${topVal}). This suggests you use multiple listening modes depending on the situation.\n\n`;
+  }
+
+  text += 'Brief guide to what this means and how to use it:\n\n';
+
+  // concise descriptions derived from the worksheet
+  const defs = {
+    "Relational": "Relational listeners focus on others' feelings and emotions. Use this when building rapport or supporting someone who needs empathy.",
+    "Analytical": "Analytical listeners attend to the full message and withhold judgment until they've heard all sides. Use this when you need to understand complex perspectives.",
+    "Task-Oriented": "Task-oriented listeners want speakers to get to the point and can become frustrated by off-topic talk. Use this when efficiency and focus are required.",
+    "Critical": "Critical listeners focus on accuracy and consistency and evaluate logic closely. Use this when assessing claims or detecting inconsistencies."
+  };
+
+  for (const style of Object.keys(scores)) {
+    text += `${style}: ${defs[style]} (score ${scores[style]}).\n`;
+  }
+
+  text += '\nTips:\n';
+  text += '- If one style is dominant, be mindful to shift when the situation calls for other approaches (e.g., use relational listening for emotional support instead of task focus).\n';
+  text += '- If you have tied/high scores, that flexibility can be an asset — note when each style works best and practice switching intentionally.\n';
+  text += '- All style scores range 3–21. Higher means you favor that goal when listening. No single style is “best”; appropriateness depends on context.\n';
+
+  return text;
+}
+
+/* --- Buttons --- */
+document.getElementById('showResults').addEventListener('click', (e) => {
+  showResults();
+  // focus on results area for screen readers
+  document.getElementById('results').scrollIntoView({behavior:'smooth'});
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  items.forEach((_,i) => {
+    const el = document.getElementById('q'+i);
+    el.value = 4;
+    document.getElementById('v'+i).textContent = '4';
+  });
+  document.getElementById('results').style.display = 'none';
+  if (radarChart) { radarChart.destroy(); radarChart = null; }
+});
+
+/* CSV download */
+document.getElementById('downloadCSV').addEventListener('click', () => {
+  const {scores, values} = computeScores();
+  const rows = [];
+  // header
+  rows.push(['Question','Text','Response (1-7)']);
+  items.forEach((txt,i) => rows.push([i+1, txt.replace(/\s+/g,' '), values[i]]));
+  rows.push([]);
+  rows.push(['Style','Score']);
+  for (const [k,v] of Object.entries(scores)) rows.push([k,v]);
+
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+  const blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'listening_profile_results.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+});
+
+/* Chart image download */
+document.getElementById('downloadImage').addEventListener('click', () => {
+  if (!radarChart) { alert('Please show results first so the chart is generated.'); return; }
+  const a = document.createElement('a');
+  a.href = document.getElementById('radarChart').toDataURL('image/png');
+  a.download = 'listening_radar.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+
+/* initialize (optional) */
+</script>
+</body>
+</html>
+
+
